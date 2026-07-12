@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">      
+<head>                      
+    <meta charset="UTF-8">                      
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">                      
+    <title>Balloon Marking Tool</title>                      
+    <script src="https://cdn.tailwindcss.com"></script>                     
+    <style>                     
+        body {                      
+            font-family: 'Inter', sans-serif;                      
+        }                      
+    </style>                      
+</head>                     
+<body class="bg-slate-900 flex flex-col h-screen overflow-hidden select-none">                      
+                       
+    <!-- Navigation Bar -->
+    <nav class="bg-slate-800 border-b border-slate-700 px-6 py-3 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-50 shadow-md shrink-0">
+        <div class="flex items-center space-x-3">
+            <div class="bg-indigo-600 p-2 rounded-lg text-white font-black text-xl tracking-wider">IQ</div>
+            <span class="text-xl font-bold text-white tracking-wide">Balloon Marking Web</span>
+        </div>
+        
+        <!-- Toolbar Controls -->
+        <div class="flex flex-wrap items-center gap-3">                      
+            <!-- File Action -->
+            <label for="drawing-upload" class="py-2 px-4 rounded-lg text-sm text-white font-semibold transition-all duration-200 bg-slate-700 hover:bg-slate-600 border border-slate-600 relative overflow-hidden cursor-pointer shadow-sm">                  
+                <input type="file" id="drawing-upload" accept="image/*" class="absolute inset-0 opacity-0 cursor-pointer">                      
+                Upload Image                      
+            </label>                      
+            
+            <div class="h-6 w-[1px] bg-slate-700 hidden sm:block"></div>
+
+            <!-- Mode Controls -->
+            <button id="add-btn" class="py-2 px-4 rounded-lg text-sm text-slate-300 font-semibold transition-all duration-200 bg-slate-800 hover:bg-slate-700 border border-slate-700">Add Balloon</button>                     
+            <button id="delete-btn" class="py-2 px-4 rounded-lg text-sm text-slate-300 font-semibold transition-all duration-200 bg-slate-800 hover:bg-slate-700 border border-slate-700">Delete</button>                      
+            <button id="edit-btn" class="py-2 px-4 rounded-lg text-sm text-slate-300 font-semibold transition-all duration-200 bg-slate-800 hover:bg-slate-700 border border-slate-700">Edit Number</button>                      
+            
+            <div class="h-6 w-[1px] bg-slate-700 hidden sm:block"></div>
+
+            <!-- Custom Operations -->
+            <button id="direction-btn" class="py-2 px-4 rounded-lg text-sm text-white font-semibold transition-all duration-200 bg-purple-600 hover:bg-purple-500 shadow-sm">Rotate Direction</button>                      
+            <button id="save-btn" class="py-2 px-4 rounded-lg text-sm text-white font-semibold transition-all duration-200 bg-emerald-600 hover:bg-emerald-500 shadow-sm">Save Image</button>                      
+            <button id="print-btn" class="py-2 px-4 rounded-lg text-sm text-white font-semibold transition-all duration-200 bg-rose-600 hover:bg-rose-500 shadow-sm">Print</button>                     
+        </div>                      
+    </nav>
+
+    <!-- Canvas Workspace View Area -->
+    <main class="flex-1 min-h-0 w-full p-4 flex justify-center items-center box-border">
+        <div id="canvas-container" class="bg-slate-800 border border-slate-700 rounded-xl shadow-2xl p-2 w-full h-full relative flex justify-center items-center overflow-auto">                      
+            <p id="no-file-message" class="absolute text-slate-400 text-lg font-medium italic pointer-events-none z-10">Please upload an image to begin balloon mapping.</p>                      
+            <canvas id="drawing-canvas" class="block select-none bg-slate-850 rounded-lg max-w-full object-contain shadow-inner"></canvas>                      
+                                            
+            <div id="edit-input-container" class="hidden absolute z-50 bg-white p-2 rounded-lg shadow-xl border border-gray-200">                      
+                <input type="number" id="edit-input" class="p-1 border border-indigo-300 rounded-md text-center text-sm w-16 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900">                      
+            </div>                      
+        </div>                      
+    </main>
+            
+    <script>                      
+        // --- DOM Element References ---                     
+        const canvas = document.getElementById('drawing-canvas');                      
+        const ctx = canvas.getContext('2d');                      
+        const fileInput = document.getElementById('drawing-upload');                      
+        const addBtn = document.getElementById('add-btn');                      
+        const deleteBtn = document.getElementById('delete-btn');                      
+        const editBtn = document.getElementById('edit-btn');                      
+        const directionBtn = document.getElementById('direction-btn');                      
+        const saveBtn = document.getElementById('save-btn');                      
+        const printBtn = document.getElementById('print-btn');                      
+        const noFileMessage = document.getElementById('no-file-message');                      
+        const editInputContainer = document.getElementById('edit-input-container');                      
+        const editInput = document.getElementById('edit-input');                      
+        const canvasContainer = document.getElementById('canvas-container');
+                              
+        // --- State Variables ---                      
+        let balloons = [];                      
+        let balloonCounter = 1;                      
+        let currentImage = null;                      
+        let isDragging = false;                      
+        let draggedBalloon = null;                      
+        let selectedBalloon = null;                      
+        let currentMode = 'add'; 
+
+        // --- Zoom & Pan State Variables ---
+        let scale = 1.0;
+        let offsetX = 0;
+        let offsetY = 0;
+        let isPanning = false;
+        let startPanX = 0;
+        let startPanY = 0;
+        let isSpacePressed = false;
+                              
+        const directions = ['down', 'right', 'up', 'left'];                      
+        
+        const activeClasses = {
+            'add': ['bg-indigo-600', 'text-white', 'border-indigo-600', 'hover:bg-indigo-500'],
+            'delete': ['bg-rose-600', 'text-white', 'border-rose-600', 'hover:bg-rose-500'],
+            'edit': ['bg-amber-500', 'text-white', 'border-amber-500', 'hover:bg-amber-400']
+        };
+
+        const modeButtons = { 'add': addBtn, 'delete': deleteBtn, 'edit': editBtn };                      
+                              
+        // --- Helper Functions ---                     
+        function getClickedBalloon(x, y) {                      
+            for (const balloon of balloons) {                      
+                const distance = Math.sqrt((x - balloon.x) ** 2 + (y - balloon.y) ** 2);                      
+                if (distance <= 18) { 
+                    return balloon;                      
+                }                      
+            }                      
+            return null;                      
+        }                      
+                              
+        function setMode(newMode) {                      
+            Object.keys(modeButtons).forEach(mode => {
+                const btn = modeButtons[mode];
+                btn.className = "py-2 px-4 rounded-lg text-sm text-slate-300 font-semibold transition-all duration-200 bg-slate-800 hover:bg-slate-700 border border-slate-700";
+            });                      
+                              
+            currentMode = newMode;                      
+            if (modeButtons[newMode]) {                      
+                modeButtons[newMode].className = `py-2 px-4 rounded-lg text-sm font-semibold transition-all duration-200 border shadow-sm ${activeClasses[newMode].join(' ')}`;
+            }                      
+        }                      
+                              
+        // --- Coordinate Conversions ---
+        function getCanvasCoordinates(e) {
+            const rect = canvas.getBoundingClientRect();
+            const elementX = e.clientX - rect.left;
+            const elementY = e.clientY - rect.top;
+            
+            const x = (elementX - offsetX) / scale;
+            const y = (elementY - offsetY) / scale;
+            
+            return { x, y, clientX: e.clientX, clientY: e.clientY };
+        }
+
+        // Window resize observer to fit canvas instantly if system window resizes
+        const resizeObserver = new ResizeObserver(() => {
+            if (currentImage) redrawCanvas();
+        });
+        resizeObserver.observe(canvasContainer);
+
+        // --- Event Listeners ---                      
+        fileInput.addEventListener('change', (e) => {                      
+            const file = e.target.files[0];                      
+            if (file) {                      
+                const reader = new FileReader();                      
+                reader.onload = (event) => {                      
+                    currentImage = new Image();                      
+                    currentImage.onload = () => {                      
+                        canvas.width = currentImage.width;                      
+                        canvas.height = currentImage.height;
+                        
+                        const containerRect = canvasContainer.getBoundingClientRect();
+                        // Increased sizing logic: Maximize width fit while honoring constraints
+                        scale = (containerRect.width - 24) / currentImage.width;
+                        
+                        offsetX = (containerRect.width - currentImage.width * scale) / 2;
+                        offsetY = (containerRect.height - currentImage.height * scale) / 2;
+                        
+                        // Fallback safety bounds adjustment if image is exceptionally vertical
+                        if (offsetY < 10) {
+                            offsetY = 10;
+                        }
+
+                        balloons = [];
+                        balloonCounter = 1;
+                        
+                        redrawCanvas();                      
+                        noFileMessage.style.display = 'none';                      
+                        setMode('add');                      
+                    };                      
+                    currentImage.src = event.target.result;                      
+                };                      
+                reader.readAsDataURL(file);                      
+            }                      
+        });                      
+                              
+        addBtn.addEventListener('click', () => setMode('add'));                      
+        deleteBtn.addEventListener('click', () => setMode('delete'));                      
+        editBtn.addEventListener('click', () => setMode('edit'));                      
+                                    
+        canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                isSpacePressed = true;
+                if (!editInputContainer.classList.contains('hidden')) return;
+                e.preventDefault();
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'Space') isSpacePressed = false;
+        });
+
+        // Mouse Wheel Zooming
+        canvas.addEventListener('wheel', (e) => {
+            if (!currentImage) return;
+            e.preventDefault();
+
+            const zoomIntensity = 0.08;
+            const mouseX = e.clientX - canvas.getBoundingClientRect().left;
+            const mouseY = e.clientY - canvas.getBoundingClientRect().top;
+
+            const targetX = (mouseX - offsetX) / scale;
+            const targetY = (mouseY - offsetY) / scale;
+
+            if (e.deltaY < 0) {
+                scale = Math.min(scale * (1 + zoomIntensity), 8.0); 
+            } else {
+                scale = Math.max(scale * (1 - zoomIntensity), 0.15); 
+            }
+
+            offsetX = mouseX - targetX * scale;
+            offsetY = mouseY - targetY * scale;
+
+            editInputContainer.style.display = 'none';
+            redrawCanvas();
+        }, { passive: false });
+
+        // Handle Canvas Clicks
+        canvas.addEventListener('click', (e) => {                      
+            if (!currentImage || isPanning || e.button === 2) return;                      
+                                      
+            const coords = getCanvasCoordinates(e);                      
+            const clickedBalloon = getClickedBalloon(coords.x, coords.y);                      
+                                      
+            if (clickedBalloon) {
+                if (currentMode === 'delete') {                      
+                    balloons = balloons.filter(b => b.id !== clickedBalloon.id);                      
+                    balloons.forEach((b, index) => b.number = index + 1);                      
+                    selectedBalloon = null;                      
+                } else if (currentMode === 'edit') {                      
+                    selectedBalloon = clickedBalloon;                      
+                    editInput.value = selectedBalloon.number;                      
+                    editInputContainer.style.display = 'block';
+                    
+                    const parentRect = canvasContainer.getBoundingClientRect();
+                    editInputContainer.style.left = `${e.clientX - parentRect.left}px`;                      
+                    editInputContainer.style.top = `${e.clientY - parentRect.top - 40}px`;                      
+                    editInput.focus();                      
+                    return; 
+                } else {
+                    selectedBalloon = clickedBalloon;                      
+                }
+            } else {
+                if (currentMode === 'add' && !isDragging) {                      
+                    balloons.push({                      
+                        id: balloonCounter++,                      
+                        x: coords.x,                      
+                        y: coords.y,                      
+                        number: balloons.length + 1,                      
+                        direction: 'down'                      
+                    });                      
+                    selectedBalloon = balloons[balloons.length - 1];                      
+                }
+                editInputContainer.style.display = 'none';                  
+            }
+            
+            redrawCanvas();                      
+        });                      
+                              
+        editInput.addEventListener('keydown', (e) => {                      
+            if (e.key === 'Enter') {                      
+                if (selectedBalloon && editInput.value.trim() !== '') {                      
+                    selectedBalloon.number = parseInt(editInput.value, 10) || selectedBalloon.number;                      
+                }                      
+                editInputContainer.style.display = 'none';                      
+                setMode('add');                      
+                redrawCanvas();                      
+            }                      
+        });                      
+                                    
+        directionBtn.addEventListener('click', () => {                      
+            if (selectedBalloon) {                      
+                const currentIndex = directions.indexOf(selectedBalloon.direction);                      
+                const nextIndex = (currentIndex + 1) % directions.length;                      
+                selectedBalloon.direction = directions[nextIndex];                      
+                redrawCanvas();                      
+            }                      
+        });                      
+                              
+        canvas.addEventListener('mousedown', (e) => {                      
+            if (!currentImage) return;                      
+            
+            if (isSpacePressed || e.button === 2) {
+                isPanning = true;
+                startPanX = e.clientX - offsetX;
+                startPanY = e.clientY - offsetY;
+                editInputContainer.style.display = 'none';
+                return;
+            }
+
+            const coords = getCanvasCoordinates(e);                      
+            const balloonToDrag = getClickedBalloon(coords.x, coords.y);                      
+                                      
+            if (balloonToDrag && currentMode !== 'delete' && currentMode !== 'edit') {                      
+                isDragging = true;                      
+                draggedBalloon = balloonToDrag;                      
+                selectedBalloon = balloonToDrag; 
+                redrawCanvas();
+            }                      
+        });                      
+                              
+        canvas.addEventListener('mousemove', (e) => {                      
+            if (isPanning) {
+                offsetX = e.clientX - startPanX;
+                offsetY = e.clientY - startPanY;
+                redrawCanvas();
+            } else if (isDragging && draggedBalloon) {                      
+                const coords = getCanvasCoordinates(e);                      
+                draggedBalloon.x = coords.x;                      
+                draggedBalloon.y = coords.y;                      
+                redrawCanvas();                      
+            }                      
+        });                      
+                              
+        canvas.addEventListener('mouseup', (e) => {                      
+            if (e.button === 2 || isPanning) {
+                setTimeout(() => { isPanning = false; }, 50);
+            }
+            isDragging = false;                      
+            draggedBalloon = null;                      
+        });                      
+                              
+        saveBtn.addEventListener('click', () => {                      
+            if (!currentImage) return;                      
+            
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = canvas.width;
+            tempCanvas.height = canvas.height;
+            const tempCtx = tempCanvas.getContext('2d');
+            
+            tempCtx.drawImage(currentImage, 0, 0);
+            balloons.forEach(balloon => {
+                drawBalloonRaw(tempCtx, balloon);
+            });
+
+            const link = document.createElement('a');                      
+            link.download = 'ballooned_drawing.png';                      
+            link.href = tempCanvas.toDataURL('image/png');                      
+            link.click();                      
+        });                      
+                              
+        printBtn.addEventListener('click', () => {                      
+            if (!currentImage) return;                      
+            
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = canvas.width;
+            tempCanvas.height = canvas.height;
+            const tempCtx = tempCanvas.getContext('2d');
+            
+            tempCtx.drawImage(currentImage, 0, 0);
+            balloons.forEach(balloon => {
+                drawBalloonRaw(tempCtx, balloon);
+            });
+
+            const win = window.open('', '_blank');                      
+            win.document.write('<html><head><title>Print Drawing</title></head><body style="margin:0; display:flex; justify-content:center; align-items:center; min-height:100vh; background: #0f172a;">');                      
+            win.document.write(`<img src="${tempCanvas.toDataURL()}" style="max-width:100%; max-height:100vh; object-fit:contain;">`);                      
+            win.document.write('</body></html>');                      
+            win.document.close();                      
+            win.onload = () => {                      
+                win.print();                      
+                win.close();                      
+            };                      
+        });                      
+                              
+        // --- Core Render Pipeline ---                      
+        function redrawCanvas() {                      
+            if (!currentImage) return;                      
+            
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);                      
+            
+            ctx.translate(offsetX, offsetY);
+            ctx.scale(scale, scale);
+            
+            ctx.drawImage(currentImage, 0, 0);                      
+            balloons.forEach((balloon) => {                      
+                drawBalloonRaw(ctx, balloon);                      
+            });                      
+        }                      
+                              
+        function drawBalloonRaw(targetCtx, balloon) {                      
+            const radius = 15;                      
+            const triangleSize = 10;                      
+            const { x, y, direction } = balloon;                      
+                                                         
+            targetCtx.beginPath();                      
+            switch (direction) {                      
+                case 'down':                      
+                    targetCtx.moveTo(x - triangleSize / 2, y + radius - 1);                      
+                    targetCtx.lineTo(x + triangleSize / 2, y + radius - 1);                      
+                    targetCtx.lineTo(x, y + radius + triangleSize);                      
+                    break;                      
+                case 'right':                      
+                    targetCtx.moveTo(x + radius - 1, y - triangleSize / 2);                      
+                    targetCtx.lineTo(x + radius - 1, y + triangleSize / 2);                      
+                    targetCtx.lineTo(x + radius + triangleSize, y);                      
+                    break;                      
+                case 'up':                      
+                    targetCtx.moveTo(x - triangleSize / 2, y - radius + 1);                      
+                    targetCtx.lineTo(x + triangleSize / 2, y - radius + 1);                      
+                    targetCtx.lineTo(x, y - radius - triangleSize);                      
+                    break;                      
+                case 'left':                      
+                    targetCtx.moveTo(x - radius + 1, y - triangleSize / 2);                      
+                    targetCtx.lineTo(x - radius + 1, y + triangleSize / 2);                      
+                    targetCtx.lineTo(x - radius - triangleSize, y);                      
+                    break;                      
+            }                      
+            targetCtx.closePath();                      
+            targetCtx.fillStyle = 'white';                      
+            targetCtx.fill();                      
+            targetCtx.strokeStyle = balloon === selectedBalloon ? '#10b981' : '#3b82f6';                      
+            targetCtx.lineWidth = 2;                      
+            targetCtx.stroke();                      
+
+            targetCtx.beginPath();                      
+            targetCtx.arc(x, y, radius, 0, 2 * Math.PI);                      
+            targetCtx.fillStyle = 'white';                      
+            targetCtx.fill();                      
+            targetCtx.strokeStyle = balloon === selectedBalloon ? '#10b981' : '#3b82f6';                      
+            targetCtx.lineWidth = balloon === selectedBalloon ? 3.5 : 2;                      
+            targetCtx.stroke();                      
+                                                         
+            targetCtx.fillStyle = '#0f172a';                      
+            targetCtx.font = 'bold 14px Arial';                      
+            targetCtx.textAlign = 'center';                      
+            targetCtx.textBaseline = 'middle';                      
+            targetCtx.fillText(balloon.number, x, y);                      
+        }                      
+                              
+        setMode('add');                      
+    </script>                     
+</body>                      
+</html>
